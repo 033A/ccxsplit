@@ -1,5 +1,9 @@
 # ccxsplit
 
+[![Crates.io](https://img.shields.io/crates/v/ccxsplit.svg)](https://crates.io/crates/ccxsplit)
+[![CI](https://github.com/033A/ccxsplit/actions/workflows/ci.yml/badge.svg)](https://github.com/033A/ccxsplit/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Topology-aware Linux CPU cache-domain splitter for multi-CCX / multi-CCD CPUs (AMD Ryzen, Threadripper, etc.).
 
 `ccxsplit` reads your CPU's L3 cache topology directly from `/sys/devices/system/cpu` and uses `taskset` (no `sudo` required) to isolate background apps onto a secondary L3 cache domain while you game—reducing cross-CCX/Infinity Fabric latency spikes and tightening 1% lows.
@@ -12,7 +16,7 @@ Topology-aware Linux CPU cache-domain splitter for multi-CCX / multi-CCD CPUs (A
 
 ## Install
 ~~~bash
-cargo install --path .
+cargo install ccxsplit
 ~~~
 
 ## Quickstart
