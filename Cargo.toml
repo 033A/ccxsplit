@@ -1,8 +1,8 @@
 [package]
 name = "ccxsplit"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "Topology-aware Linux CPU cache-domain splitter"
+description = "Topology-aware Linux CPU cache-domain and hybrid-core splitter"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/033A/ccxsplit"
