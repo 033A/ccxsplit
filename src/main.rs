@@ -142,10 +142,10 @@ fn expand_cpu_list(spec: &str) -> Vec<u32> {
             continue;
         }
         if let Some((start, end)) = part.split_once('-') {
-            if let (Ok(s), Ok(e)) = (start.trim().parse::<u32>(), end.trim().parse::<u32>()) {
-                if s <= e {
-                    cpus.extend(s..=e);
-                }
+            if let (Ok(s), Ok(e)) = (start.trim().parse::<u32>(), end.trim().parse::<u32>())
+                && s <= e
+            {
+                cpus.extend(s..=e);
             }
         } else if let Ok(cpu) = part.parse::<u32>() {
             cpus.push(cpu);
@@ -277,10 +277,10 @@ fn snapshot_processes() -> Vec<ProcEntry> {
             continue;
         };
         let status_path = entry.path().join("status");
-        if let Ok(content) = fs::read_to_string(status_path) {
-            if let Some(proc_entry) = parse_proc_status(pid, &content) {
-                procs.push(proc_entry);
-            }
+        if let Ok(content) = fs::read_to_string(status_path)
+            && let Some(proc_entry) = parse_proc_status(pid, &content)
+        {
+            procs.push(proc_entry);
         }
     }
     procs
@@ -304,10 +304,11 @@ fn collect_matching_tree_pids(procs: &[ProcEntry], patterns: &[String], self_pid
     for p in procs {
         children.entry(p.ppid).or_default().push(p.pid);
         let lower_name = p.name.to_lowercase();
-        if lower_patterns.iter().any(|pat| lower_name.contains(pat)) && p.pid != self_pid {
-            if visited.insert(p.pid) {
-                queue.push_back(p.pid);
-            }
+        if lower_patterns.iter().any(|pat| lower_name.contains(pat))
+            && p.pid != self_pid
+            && visited.insert(p.pid)
+        {
+            queue.push_back(p.pid);
         }
     }
 
@@ -355,11 +356,9 @@ fn run_pinned(cpus: &str, proton: bool, cmd: &[String]) -> i32 {
     let mut command = Command::new("taskset");
     command.args(["-c", cpus]).args(cmd);
 
-    if proton {
-        if let Some(topo) = format_wine_topology(cpus) {
-            println!("Exporting WINE_CPU_TOPOLOGY={topo}");
-            command.env("WINE_CPU_TOPOLOGY", topo);
-        }
+    if proton && let Some(topo) = format_wine_topology(cpus) {
+        println!("Exporting WINE_CPU_TOPOLOGY={topo}");
+        command.env("WINE_CPU_TOPOLOGY", topo);
     }
 
     let status = command.status().expect("Failed to execute taskset");
@@ -398,11 +397,11 @@ fn main() {
                 );
                 exit(1);
             }
-            if let Some(parent) = path.parent() {
-                if let Err(e) = fs::create_dir_all(parent) {
-                    eprintln!("Failed to create {}: {e}", parent.display());
-                    exit(1);
-                }
+            if let Some(parent) = path.parent()
+                && let Err(e) = fs::create_dir_all(parent)
+            {
+                eprintln!("Failed to create {}: {e}", parent.display());
+                exit(1);
             }
             let content =
                 toml::to_string_pretty(&Config::default()).expect("Failed to serialize config");
