@@ -1,11 +1,27 @@
+use crate::topology::PreferMode;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Profile {
+    pub(crate) domain: Option<usize>,
+    pub(crate) bg_domain: Option<usize>,
+    pub(crate) all_cores: Option<bool>,
+    pub(crate) proton: Option<bool>,
+    pub(crate) proton_threads: Option<usize>,
+    pub(crate) throttle_bg: Option<bool>,
+    pub(crate) prefer: Option<PreferMode>,
+    pub(crate) background_apps: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Config {
     pub(crate) background_apps: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) profiles: BTreeMap<String, Profile>,
 }
 
 impl Default for Config {
@@ -19,6 +35,7 @@ impl Default for Config {
                 "discord".into(),
                 "obs".into(),
             ],
+            profiles: BTreeMap::new(),
         }
     }
 }
@@ -79,5 +96,62 @@ mod tests {
         let serialized = toml::to_string_pretty(&cfg).expect("serialize");
         let parsed: Config = toml::from_str(&serialized).expect("deserialize");
         assert_eq!(parsed, cfg);
+    }
+
+    #[test]
+    fn legacy_v020_config_without_profiles_parses() {
+        let legacy = r#"
+background_apps = ["firefox", "discord"]
+"#;
+        let parsed: Config = toml::from_str(legacy).expect("parse legacy config");
+        assert_eq!(parsed.background_apps, vec!["firefox", "discord"]);
+        assert!(parsed.profiles.is_empty());
+    }
+
+    #[test]
+    fn config_with_profiles_parses_and_roundtrips() {
+        let raw = r#"
+background_apps = ["firefox", "discord"]
+
+[profiles.cs2]
+domain = 0
+bg_domain = 1
+proton = true
+proton_threads = 16
+throttle_bg = true
+prefer = "cache"
+
+[profiles.render]
+all_cores = true
+prefer = "freq"
+background_apps = ["obs"]
+"#;
+        let parsed: Config = toml::from_str(raw).expect("parse config with profiles");
+        assert_eq!(parsed.profiles.len(), 2);
+
+        let cs2 = parsed.profiles.get("cs2").expect("cs2 profile");
+        assert_eq!(cs2.domain, Some(0));
+        assert_eq!(cs2.bg_domain, Some(1));
+        assert_eq!(cs2.all_cores, None);
+        assert_eq!(cs2.proton, Some(true));
+        assert_eq!(cs2.proton_threads, Some(16));
+        assert_eq!(cs2.throttle_bg, Some(true));
+        assert_eq!(cs2.prefer, Some(PreferMode::Cache));
+        assert_eq!(cs2.background_apps, None);
+
+        let render = parsed.profiles.get("render").expect("render profile");
+        assert_eq!(render.all_cores, Some(true));
+        assert_eq!(render.prefer, Some(PreferMode::Freq));
+        assert_eq!(render.background_apps, Some(vec!["obs".to_string()]));
+
+        let serialized = toml::to_string_pretty(&parsed).expect("serialize");
+        let reparsed: Config = toml::from_str(&serialized).expect("deserialize");
+        assert_eq!(reparsed, parsed);
+    }
+
+    #[test]
+    fn default_config_serialization_omits_empty_profiles() {
+        let serialized = toml::to_string_pretty(&Config::default()).expect("serialize");
+        assert!(!serialized.contains("[profiles]"));
     }
 }
