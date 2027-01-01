@@ -6,14 +6,16 @@
 
 Topology-aware Linux CPU cache-domain and hybrid-core splitter for **AMD multi-CCX / multi-CCD** (Ryzen, Threadripper) and **Intel hybrid P-core / E-core** CPUs.
 
-`ccxsplit` reads your CPU topology directly from Linux `sysfs` and uses `taskset` (no `sudo` required) to isolate background apps—and all of their child worker processes—onto a secondary cache domain or E-core cluster while you game, reducing cross-CCX/Infinity Fabric latency spikes and tightening low percentiles.
+`ccxsplit` reads your CPU topology directly from Linux `sysfs` and uses native Linux `sched_setaffinity` / `sched_getaffinity` syscalls directly over `/proc/<pid>/task/*` (no `sudo` required, no `taskset` subprocess forks) to isolate background apps—and all of their child worker processes—onto a secondary cache domain or E-core cluster while you game, reducing cross-CCX/Infinity Fabric latency spikes and tightening low percentiles.
 
 ## Features
-- **Zero-root isolation:** Works out of the box on Fedora, Arch, Ubuntu, and SteamOS without root daemons or manual cgroup delegation.
-- **Automatic topology detection:** Detects **Intel hybrid** (`P-cores` / `E-cores` / `LP-E-cores`) via `/sys/devices/cpu_{core,atom,lowpower}/cpus` and **AMD L3 cache domains** (`CCX`/`CCD`) via `/sys/devices/system/cpu/*/cache/index3/shared_cpu_list`.
-- **Recursive child-process isolation:** Walks `/proc` `PPid` trees and applies thread-level affinity (`taskset -a`) so nested browser workers (`Isolated Web Co`, `Web Content`, `msedge` renderers, Discord helpers) don't leak back onto your gaming cores.
-- **Game wrapper mode (`wrap`):** Moves noisy background apps (Firefox, Chrome, Brave, Edge, Discord, OBS) to Domain 1 before launch and restores them automatically on exit.
-- **Optional Proton topology export (`--proton`):** Automatically exports `WINE_CPU_TOPOLOGY` matching your chosen domain so Wine/Proton games don't oversubscribe worker threads.
+- **Native Linux syscalls (`libc`) & zero-root isolation:** Uses `sched_setaffinity` / `sched_getaffinity` directly over `/proc/<pid>/task/*` (no `taskset` subprocess forks, no root daemons, and no manual cgroup delegation). Walks `/proc` `PPid` trees so nested browser workers (`Isolated Web Co`, `Web Content`, `msedge` renderers, Discord helpers) don't leak back onto your gaming cores.
+- **L3 cache-size detection & X3D sorting (`--prefer cache|freq`):** Detects **Intel hybrid** (`P-cores` / `E-cores` / `LP-E-cores`) via `/sys/devices/cpu_{core,atom,lowpower}/cpus` and **AMD L3 cache domains** (`CCX`/`CCD`) via `/sys/devices/system/cpu/*/cache/index3/shared_cpu_list`. Reads `cache/index3/size` (shown in `ccxsplit info`) and sorts larger L3 3D V-Cache CCDs to Domain 0 by default (`--prefer cache`), or orders by core index (`--prefer freq`).
+- **Exact crash-safe restore (`SavedState` + `ctrlc`):** Snapshots each TID's original CPU affinity, niceness, and I/O priority before modifying it and restores them automatically on exit, `SIGINT`, `SIGTERM`, or `SIGHUP`.
+- **Live background watcher (`BgWatcher`):** Polls every 3s during `wrap` to catch newly spawned browser/background worker processes automatically and prunes exited TIDs so stale entries are never restored after TID reuse.
+- **Background throttling (`--throttle-bg`):** Lowers isolated background apps to `nice 15` and `IOPRIO_CLASS_IDLE` (`SYS_ioprio_set`, where supported by the I/O scheduler) on `wrap` and `isolate`, and resets throttled processes (`nice >= 15` or `IOPRIO_CLASS_IDLE`) on `restore`.
+- **Proton & partial-domain Wine topology (`--proton`, `--proton-threads <N>`):** Exports `WINE_CPU_TOPOLOGY` matching your chosen domain (`--proton`) or with SMT-aware partial thread selection (`--proton-threads <N>` on `run` and `wrap`, including `--all-cores`). Automatically clamps `N` with a warning if it exceeds a pinned domain's logical CPU count.
+- **Per-game profiles (`--profile <name>`):** Define reusable `[profiles.<name>]` presets in `~/.config/ccxsplit/config.toml` for `wrap`, with precedence `CLI flags > profile > defaults`.
 
 ## Install
 
@@ -31,8 +33,9 @@ cargo install ccxsplit
 
 ## Quickstart
 ~~~bash
-# 1. Inspect your detected CPU domains (L3 CCX/CCD or Intel P/E cores)
+# 1. Inspect your detected CPU domains and L3 cache sizes (AMD CCX/CCD or Intel P/E cores)
 ccxsplit info
+ccxsplit info --prefer freq
 
 # 2. Generate a default config at ~/.config/ccxsplit/config.toml
 ccxsplit init
@@ -40,13 +43,21 @@ ccxsplit init
 # 3. Keep heavy multi-threaded games on all cores while isolating background apps (recommended for 4-core/CCX chips)
 ccxsplit wrap --all-cores -- <game-command>
 
-# 4. Pin latency-sensitive games to Domain 0 (or P-cores / V-Cache CCD) while isolating background apps
-ccxsplit wrap --domain 0 -- <game-command>
+# 4. Pin latency-sensitive games to Domain 0 (largest L3 / V-Cache CCD or P-cores) and throttle background apps
+ccxsplit wrap --domain 0 --throttle-bg -- <game-command>
 
-# 5. Same as above, also exporting WINE_CPU_TOPOLOGY for Proton/Wine
+# 5. Export WINE_CPU_TOPOLOGY matching the domain, or pick an SMT-aware partial thread count
 ccxsplit wrap --domain 0 --proton -- <game-command>
+ccxsplit wrap --all-cores --proton-threads 12 -- <game-command>
 
-# 6. Check a running process's actual CPU affinity mask
+# 6. Run with a saved [profiles.<name>] preset (CLI flags override profile values)
+ccxsplit wrap --profile cs2 -- <game-command>
+
+# 7. Manually isolate/restore background apps (restore resets affinity and throttled priority/ioprio)
+ccxsplit isolate --domain 1 --throttle-bg
+ccxsplit restore
+
+# 8. Check a running process's actual CPU affinity mask
 ccxsplit check <pid>
 ~~~
 
@@ -89,7 +100,24 @@ Run `ccxsplit init` to generate `~/.config/ccxsplit/config.toml`:
 
 ~~~toml
 background_apps = ["firefox", "chrome", "brave", "msedge", "discord", "obs"]
+
+# Optional per-game profiles used with `ccxsplit wrap --profile <name>`
+# Precedence: CLI flags > profile > defaults
+[profiles.cs2]
+domain = 0
+bg_domain = 1
+proton = true
+proton_threads = 16
+throttle_bg = true
+prefer = "cache" # "cache" (largest L3 first) or "freq" (core index order)
+
+[profiles.render]
+all_cores = true
+prefer = "freq"
+background_apps = ["obs", "firefox"]
 ~~~
+
+Supported profile keys are `domain`, `bg_domain`, `all_cores`, `proton`, `proton_threads`, `throttle_bg`, `prefer`, and `background_apps`. Existing v0.2.0 configs without `[profiles]` remain fully compatible.
 
 ## License
 MIT
